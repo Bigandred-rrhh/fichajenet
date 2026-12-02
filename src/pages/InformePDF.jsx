@@ -23,7 +23,7 @@ function toISO(f) {
   const [d, m, y] = f.split("/"); return `${y}-${m}-${d}`;
 }
 
-async function procesarEmpleado(empId, desde, hasta) {
+export async function procesarEmpleado(empId, desde, hasta) {
   // Ampliar ventana de búsqueda 30h antes para capturar entradas de turno nocturno
   const desdeAmpliado = new Date(desde.getTime() - 30 * 60 * 60 * 1000);
 
