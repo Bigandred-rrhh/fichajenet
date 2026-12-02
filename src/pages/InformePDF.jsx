@@ -10,10 +10,6 @@ function normFecha(f) {
   if (f.includes("-")) { const [y,m,d] = f.split("-"); return `${d}/${m}/${y}`; }
   return f;
 }
-function horaAMins(h) {
-  if (!h) return null;
-  const p = h.split(":"); return parseInt(p[0])*60+parseInt(p[1]);
-}
 function minsATexto(m) {
   if (!m||m<=0) return "0h 00m";
   return `${Math.floor(m/60)}h ${String(m%60).padStart(2,"0")}m`;
@@ -49,8 +45,9 @@ async function procesarEmpleado(empId, desde, hasta) {
   ]);
 
   const fichajes     = fSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-  const desdeISO = desde.toISOString().slice(0, 10);
-  const hastaISO = hasta.toISOString().slice(0, 10);
+  // Fechas locales (toISOString usa UTC y movía el día en horario español)
+  const desdeISO = format(desde, "yyyy-MM-dd");
+  const hastaISO = format(hasta, "yyyy-MM-dd");
 
   // Filtrar incidencias del mes (por fecha de la incidencia)
   const incs = iSnap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -94,44 +91,63 @@ async function procesarEmpleado(empId, desde, hasta) {
   });
   if (entradaActual) turnos.push({ entrada: entradaActual, salida: null });
 
-  // Filtrar solo turnos que pertenecen al rango del mes (por fecha de entrada o salida)
+  // Hora "HH:MM" aplicada sobre el día de una fecha base
+  const conHora = (base, hhmm) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    const d = new Date(base); d.setHours(h, m, 0, 0); return d;
+  };
+
+  // Solo turnos que PERTENECEN al mes (por el día de su entrada, o de la salida si no hay entrada).
+  // La ventana ampliada de 30h solo sirve para emparejar, no para incluir días del mes anterior.
   const diasOrdenados = turnos
     .filter(({ entrada, salida }) => {
       const ref = entrada || salida;
       const ts = ref?.timestamp?.toDate?.();
-      return ts >= desdeAmpliado && ts <= hasta;
+      return ts && ts >= desde && ts <= hasta;
     })
     .map(({ entrada, salida }) => {
       const ref = entrada || salida;
       const fecha = normFecha(ref.fecha || "");
       const fechaISO = toISO(fecha);
-      const entradaHora = entrada?.hora || "—";
-      const salidaHora  = salida?.hora  || "—";
-      const turnoNocturno = entrada && salida && entrada.fecha !== salida.fecha;
-
-      // Calcular minutos usando timestamps reales (correcto para turnos nocturnos)
-      let totalMins = 0;
-      if (entrada && salida) {
-        const tsE = entrada.timestamp?.toDate?.();
-        const tsS = salida.timestamp?.toDate?.();
-        if (tsE && tsS) totalMins = Math.round((tsS - tsE) / 60000);
-      }
-
-      // Aplicar incidencia de olvido de salida si no hay salida real
       const incsDia = incs.filter(i => normFecha(i.fecha) === fecha);
-      if (!salida) {
-        const incSalida = incsDia.find(i => i.tipo === "Olvido de fichaje de salida" && i.estado === "aprobada" && i.horaCorrecta);
-        if (incSalida && entrada) {
-          const minsS = horaAMins(incSalida.horaCorrecta);
-          const minsE = horaAMins(entradaHora);
-          if (minsS !== null && minsE !== null) {
-            totalMins = minsS >= minsE ? minsS - minsE : (1440 - minsE) + minsS;
-          }
+
+      let tsE = entrada?.timestamp?.toDate?.() || null;
+      let tsS = salida?.timestamp?.toDate?.()  || null;
+      let entradaHora = entrada?.hora || "—";
+      let salidaHora  = salida?.hora  || "—";
+
+      // ✅ Incidencias APROBADAS con hora correcta: sustituyen a la hora fichada
+      const aprobada = (tipo) => incsDia.find(i => i.tipo === tipo && i.estado === "aprobada" && i.horaCorrecta);
+      const incEnt = aprobada("Olvido de fichaje de entrada");
+      const incSal = aprobada("Olvido de fichaje de salida");
+
+      if (incEnt) {
+        const base = tsE || tsS;
+        if (base) {
+          tsE = conHora(base, incEnt.horaCorrecta);
+          if (tsS && tsE > tsS) tsE.setDate(tsE.getDate() - 1);   // entrada la víspera
+          entradaHora = incEnt.horaCorrecta;
+        }
+      }
+      if (incSal) {
+        const base = tsE || tsS;
+        if (base) {
+          tsS = conHora(base, incSal.horaCorrecta);
+          if (tsE && tsS <= tsE) tsS.setDate(tsS.getDate() + 1);  // salida pasada la medianoche
+          salidaHora = incSal.horaCorrecta;
         }
       }
 
+      // Minutos con timestamps (correcto para turnos nocturnos)
+      let totalMins = 0;
+      if (tsE && tsS) totalMins = Math.max(0, Math.round((tsS - tsE) / 60000));
+
+      const turnoNocturno = !!(tsE && tsS && tsE.toDateString() !== tsS.toDateString());
       const ausencia = ausenciaDeDia(fechaISO);
-      return { fecha, entrada: entradaHora, salida: salidaHora, totalMins, incidencias: incsDia, ausencia, turnoNocturno };
+      return {
+        fecha, entrada: entradaHora, salida: salidaHora, totalMins, incidencias: incsDia, ausencia, turnoNocturno,
+        entradaCorregida: !!incEnt && !!tsE, salidaCorregida: !!incSal && !!tsS,
+      };
     })
     .sort((a, b) => toISO(a.fecha).localeCompare(toISO(b.fecha)));
 
@@ -225,8 +241,8 @@ function InformeEmpleado({ datos, mesTexto, pageBreak = false }) {
                 </td>
               ) : (
                 <>
-                  <td style={{ padding: "7px 12px", borderBottom: "1px solid #F3F4F6", color: "#0F6E56", fontWeight: 500 }}>{d.entrada}</td>
-                  <td style={{ padding: "7px 12px", borderBottom: "1px solid #F3F4F6", color: "#C0392B", fontWeight: 500 }}>{d.salida}</td>
+                  <td style={{ padding: "7px 12px", borderBottom: "1px solid #F3F4F6", color: "#0F6E56", fontWeight: 500 }}>{d.entrada}{d.entradaCorregida && <span style={{ marginLeft: 4, fontSize: 11, color: "#6B7280" }}>✎</span>}</td>
+                  <td style={{ padding: "7px 12px", borderBottom: "1px solid #F3F4F6", color: "#C0392B", fontWeight: 500 }}>{d.salida}{d.salidaCorregida && <span style={{ marginLeft: 4, fontSize: 11, color: "#6B7280" }}>✎</span>}</td>
                   <td style={{ padding: "7px 12px", borderBottom: "1px solid #F3F4F6", fontWeight: 600 }}>{minsATexto(d.totalMins)}</td>
                 </>
               )}
@@ -250,6 +266,12 @@ function InformeEmpleado({ datos, mesTexto, pageBreak = false }) {
           </tr>
         </tfoot>
       </table>
+
+      {datos.diasOrdenados.some(d => d.entradaCorregida || d.salidaCorregida) && (
+        <div style={{ fontSize: 11, color: "#6B7280", marginTop: -12, marginBottom: 20 }}>
+          ✎ Hora corregida según incidencia aprobada; el cómputo de horas usa la hora de la incidencia.
+        </div>
+      )}
 
       {/* Incidencias del mes */}
       {datos.incs.length > 0 && (
