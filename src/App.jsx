@@ -14,6 +14,7 @@ import MiHistorial     from "./pages/MiHistorial";
 import CambiarPassword from "./pages/CambiarPassword";
 import InformePDF      from "./pages/InformePDF";
 import InformeVacaciones from "./pages/InformeVacaciones";
+import InformeAnual from "./pages/InformeAnual";
 import Vacaciones      from "./pages/Vacaciones";
 import Enfermedad      from "./pages/Enfermedad";
 import Nominas         from "./pages/Nominas";
@@ -90,6 +91,9 @@ function Layout({ children, rol }) {
             </NavLink>
             <NavLink to="/informe-pdf" className={({isActive})=>"nav-link"+(isActive?" active":"")}>
               <span className="nav-icon">📄</span> {t("nav_informe_pdf")}
+            </NavLink>
+            <NavLink to="/informe-anual" className={({isActive})=>"nav-link"+(isActive?" active":"")}>
+              <span className="nav-icon">📊</span> Informe anual
             </NavLink>
             {esSuperAdmin && (
               <NavLink to="/informe-vacaciones" className={({isActive})=>"nav-link"+(isActive?" active":"")}>
@@ -234,6 +238,7 @@ export default function App() {
       <Route path="/fichajes"         element={<RutaProtegida soloAdmin><Fichajes /></RutaProtegida>} />
       <Route path="/incidencias"      element={<RutaProtegida><Incidencias /></RutaProtegida>} />
       <Route path="/informe-pdf"         element={<RutaProtegida soloAdmin><InformePDF /></RutaProtegida>} />
+      <Route path="/informe-anual"       element={<RutaProtegida soloAdmin><InformeAnual /></RutaProtegida>} />
       <Route path="/informe-vacaciones"  element={<RutaProtegida soloSuperAdmin><InformeVacaciones /></RutaProtegida>} />
       <Route path="/mi-historial"     element={<RutaProtegida><MiHistorial /></RutaProtegida>} />
       <Route path="/cambiar-password" element={<RutaProtegida><CambiarPassword /></RutaProtegida>} />
