@@ -223,10 +223,21 @@ function RutaProtegida({ children, soloAdmin, soloSuperAdmin }) {
 }
 
 export default function App() {
-  const { user, perfil, cargando } = useAuth();
+  const { user, perfil, cargando, logout } = useAuth();
   if (cargando) return (
     <div style={{ display:"flex", alignItems:"center", justifyContent:"center", height:"100vh", fontSize:16, color:"#6B7280" }}>
       Cargando...
+    </div>
+  );
+  // Usuario dado de baja: sin acceso a ninguna pantalla (sus datos se conservan)
+  if (user && perfil?.activo === false) return (
+    <div style={{ display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", height:"100vh", padding:24, textAlign:"center", gap:14 }}>
+      <div style={{ fontSize:40 }}>🔒</div>
+      <h2 style={{ fontSize:20, fontWeight:700, color:"#1B3A6B", margin:0 }}>Cuenta desactivada</h2>
+      <p style={{ color:"#6B7280", maxWidth:360, margin:0 }}>
+        Tu acceso a FichajeNet ha sido dado de baja. Si crees que es un error, contacta con tu empresa.
+      </p>
+      <button className="btn btn-primary" onClick={logout}>Cerrar sesión</button>
     </div>
   );
   return (
