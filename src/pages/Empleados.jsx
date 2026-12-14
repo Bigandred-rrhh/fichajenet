@@ -93,6 +93,24 @@ export default function Empleados() {
     showToast("Empleado eliminado","success"); cargar();
   };
 
+  // Dar de baja / reactivar: no borra nada, solo impide el acceso. Los informes siguen disponibles.
+  const alternarActivo = async (e) => {
+    const baja = e.activo !== false;           // true = vamos a dar de baja
+    if (e.id === adminUser?.uid) { showToast("No puedes dar de baja tu propia cuenta","error"); return; }
+    if (esRRHH && e.rol === "admin") { showToast("RRHH no puede modificar a un administrador","error"); return; }
+    const msg = baja
+      ? `¿Dar de baja a ${e.nombre}?\n\nNo podrá volver a entrar en la aplicación. Se conservan todos sus registros e informes.`
+      : `¿Reactivar a ${e.nombre}? Podrá volver a acceder.`;
+    if (!window.confirm(msg)) return;
+    try {
+      await updateDoc(doc(db,"usuarios",e.id), baja
+        ? { activo:false, fechaBaja:new Date().toISOString().slice(0,10) }
+        : { activo:true,  fechaBaja:"" });
+      showToast(baja ? "Empleado dado de baja" : "Empleado reactivado","success");
+      cargar();
+    } catch(err) { showToast("Error: "+err.message,"error"); }
+  };
+
   const empNombre = (id) => empresas.find(e => e.id===id)?.nombre || "—";
   const lista = filtro ? empleados.filter(e => e.empresaId===filtro) : empleados;
 
@@ -119,24 +137,33 @@ export default function Empleados() {
             <tr>
               <th>{t("emp_nombre")}</th><th>{t("emp_email")}</th>
               <th>{t("emp_empresa")}</th><th>{t("emp_categoria")}</th>
-              <th>{t("emp_rol")}</th><th>{t("emp_acciones")}</th>
+              <th>{t("emp_rol")}</th><th>Estado</th><th>{t("emp_acciones")}</th>
             </tr>
           </thead>
           <tbody>
             {lista.length===0 && (
-              <tr><td colSpan={6} style={{ textAlign:"center", color:"#9CA3AF", padding:24 }}>
+              <tr><td colSpan={7} style={{ textAlign:"center", color:"#9CA3AF", padding:24 }}>
                 {t("emp_sin_empleados")}
               </td></tr>
             )}
             {lista.map(e => (
-              <tr key={e.id}>
+              <tr key={e.id} style={e.activo===false ? { opacity:.55 } : undefined}>
                 <td style={{ fontWeight:600 }}>{e.nombre}</td>
                 <td style={{ fontSize:13, color:"#6B7280" }}>{e.email}</td>
                 <td style={{ fontSize:13 }}>{empNombre(e.empresaId)}</td>
                 <td>{e.categoria||"—"}</td>
                 <td><span className={`badge ${e.rol==="admin"?"badge-blue":"badge-gray"}`}>{e.rol}</span></td>
+                <td>
+                  {e.activo===false
+                    ? <span className="badge badge-red" title={e.fechaBaja ? "Baja desde "+e.fechaBaja : ""}>Baja{e.fechaBaja ? ` · ${e.fechaBaja}` : ""}</span>
+                    : <span className="badge badge-green">Activo</span>}
+                </td>
                 <td style={{ display:"flex", gap:8 }}>
                   <button className="btn" style={{ padding:"5px 10px", fontSize:13 }} onClick={()=>abrir(e)}>{t("editar")}</button>
+                  <button className="btn" style={{ padding:"5px 10px", fontSize:13 }} onClick={()=>alternarActivo(e)}
+                    title={e.activo===false ? "Reactivar acceso" : "Dar de baja (bloquear acceso)"}>
+                    {e.activo===false ? "▶ Reactivar" : "⏸ Baja"}
+                  </button>
                   <button className="btn btn-red" style={{ padding:"5px 10px", fontSize:13 }} onClick={()=>eliminar(e.id)}>🗑</button>
                 </td>
               </tr>
