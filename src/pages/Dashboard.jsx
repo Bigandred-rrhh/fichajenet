@@ -31,7 +31,7 @@ export default function Dashboard() {
       getDocs(fichQuery),
     ]);
     const numEmpresas = esRRHH ? 1 : empSnap.size;
-    setStats({ empresas:numEmpresas, empleados:usrSnap.size, fichajesHoy:fichSnap.size });
+    setStats({ empresas:numEmpresas, empleados:usrSnap.docs.filter(d => d.data().activo !== false).length, fichajesHoy:fichSnap.size });
     const todos = fichSnap.docs
       .map(d => ({ id:d.id, ...d.data() }))
       .sort((a,b) => b.timestamp?.seconds - a.timestamp?.seconds)
