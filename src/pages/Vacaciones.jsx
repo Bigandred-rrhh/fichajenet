@@ -8,44 +8,19 @@ import { useLang } from "../lib/LanguageContext";
 import { crearNotificacion } from "../lib/notificaciones";
 import { notificarAdmins } from "../lib/notificarAdmins";
 import { format } from "date-fns";
+import { DIAS_DERECHO, diasLaborables, festivosEnRango, resumenVacaciones, puedeSolicitar } from "../lib/vacacionesUtil";
 
 const VACIA = { empleadoId:"", empleadoNombre:"", empresaId:"", empresaNombre:"",
   fechaInicio:"", fechaFin:"", dias:0, motivo:"", estado:"pendiente" };
 
-const DIAS_DERECHO = 22;
 const ANO_ACTUAL = new Date().getFullYear();
 
-// Calcula dias laborables (lunes-viernes) entre dos fechas inclusive
-function diasLaborables(fechaInicio, fechaFin) {
-  if (!fechaInicio || !fechaFin) return 0;
-  const d1 = new Date(fechaInicio);
-  const d2 = new Date(fechaFin);
-  if (d2 < d1) return 0;
-  let count = 0;
-  const cur = new Date(d1);
-  while (cur <= d2) {
-    const dia = cur.getDay();
-    if (dia !== 0 && dia !== 6) count++;
-    cur.setDate(cur.getDate() + 1);
-  }
-  return count;
-}
-
-// Contador de dias para un empleado dado el array de solicitudes
+// Contador de dias del año actual (laborables sin festivos nacionales, con arrastre hasta el 31 de enero)
 function contadorEmpleado(solicitudes, empleadoId) {
-  const delAno = solicitudes.filter(s =>
-    s.empleadoId === empleadoId &&
-    (s.estado === "pendiente" || s.estado === "aprobada") &&
-    s.fechaInicio?.startsWith(String(ANO_ACTUAL))
-  );
-  const reservados = delAno.reduce((acc, s) => acc + (diasLaborables(s.fechaInicio, s.fechaFin) || 0), 0);
-  const aprobados  = delAno.filter(s => s.estado === "aprobada")
-                           .reduce((acc, s) => acc + (diasLaborables(s.fechaInicio, s.fechaFin) || 0), 0);
-  const restantes  = Math.max(0, DIAS_DERECHO - reservados);
-  return { reservados, aprobados, restantes };
+  return resumenVacaciones(solicitudes, empleadoId, ANO_ACTUAL);
 }
 
-function ContadorVacaciones({ reservados, aprobados, restantes, compact = false }) {
+function ContadorVacaciones({ reservados, aprobados, restantes, delAnterior = 0, delSiguiente = 0, sobranteAnterior = 0, compact = false }) {
   const pct = Math.min(100, Math.round((reservados / DIAS_DERECHO) * 100));
   const colorBarra = restantes <= 5 ? "#C0392B" : restantes <= 10 ? "#BA7517" : "#0F6E56";
 
@@ -87,6 +62,21 @@ function ContadorVacaciones({ reservados, aprobados, restantes, compact = false 
           </div>
         ))}
       </div>
+      {(sobranteAnterior > 0 && new Date().getMonth() === 0) && (
+        <div style={{ marginTop:8, fontSize:12, color:"#2E5FA3" }}>
+          ℹ️ Te quedan {sobranteAnterior} día(s) sin disfrutar de {ANO_ACTUAL - 1}, utilizables hasta el 31 de enero.
+        </div>
+      )}
+      {delAnterior > 0 && (
+        <div style={{ marginTop:8, fontSize:12, color:"#6B7280" }}>
+          ↩ {delAnterior} día(s) de enero se han descontado de las vacaciones pendientes de {ANO_ACTUAL - 1}.
+        </div>
+      )}
+      {delSiguiente > 0 && (
+        <div style={{ marginTop:8, fontSize:12, color:"#6B7280" }}>
+          ↪ Incluye {delSiguiente} día(s) de enero de {ANO_ACTUAL + 1} descontados de este año.
+        </div>
+      )}
     </div>
   );
 }
@@ -177,10 +167,9 @@ export default function Vacaciones() {
     if (dias<=0) { showToast("La fecha fin debe ser posterior al inicio","error"); return; }
     // Validar que no supere los dias disponibles
     if (!editId) {
-      const { restantes } = contadorEmpleado(solicitudes, form.empleadoId);
-      const labSolicitud = diasLaborables(form.fechaInicio, form.fechaFin);
-      if (labSolicitud > restantes) {
-        showToast(`Solo quedan ${restantes} dias laborables disponibles este ano.`, "error");
+      const chk = puedeSolicitar(solicitudes, form.empleadoId, form.fechaInicio, form.fechaFin);
+      if (!chk.ok) {
+        showToast(`Solo quedan ${chk.quedan} dias laborables disponibles en ${chk.anyo}.`, "error");
         return;
       }
     }
@@ -204,7 +193,6 @@ export default function Vacaciones() {
           titulo: "Nueva solicitud de vacaciones",
           mensaje: `${perfil.nombre} ha solicitado vacaciones del ${form.fechaInicio} al ${form.fechaFin} (${dias} dias).`,
           tipo: "warning",
-          empresaId: perfil.empresaId,
         });
       }
       setModal(false); cargar();
@@ -381,6 +369,11 @@ export default function Vacaciones() {
               <div style={{background:"#EBF2FB",borderRadius:8,padding:"8px 12px",marginBottom:16,fontSize:13,color:"#2E5FA3"}}>
                 📅 {calcularDias(form.fechaInicio,form.fechaFin)} dias naturales
                 · {diasLaborables(form.fechaInicio,form.fechaFin)} laborables
+                {festivosEnRango(form.fechaInicio,form.fechaFin).length>0 && (
+                  <div style={{fontSize:12,marginTop:4,color:"#6B7280"}}>
+                    🎌 No cuentan por ser festivo (nacional, Andalucía o Marbella): {festivosEnRango(form.fechaInicio,form.fechaFin).map(f=>f.split("-").reverse().slice(0,2).join("/")).join(", ")}
+                  </div>
+                )}
               </div>
             )}
             <div className="form-group">
