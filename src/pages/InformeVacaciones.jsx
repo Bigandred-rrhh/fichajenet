@@ -5,23 +5,10 @@ import { db } from "../lib/firebase";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { useAuth } from "../lib/AuthContext";
+import { diasLaborables, resumenVacaciones } from "../lib/vacacionesUtil";
 
 const ANO_ACTUAL = new Date().getFullYear();
 const ANOS = [ANO_ACTUAL - 1, ANO_ACTUAL, ANO_ACTUAL + 1];
-
-function diasLaborables(fechaInicio, fechaFin) {
-  if (!fechaInicio || !fechaFin) return 0;
-  const d1 = new Date(fechaInicio), d2 = new Date(fechaFin);
-  if (d2 < d1) return 0;
-  let count = 0;
-  const cur = new Date(d1);
-  while (cur <= d2) {
-    const dia = cur.getDay();
-    if (dia !== 0 && dia !== 6) count++;
-    cur.setDate(cur.getDate() + 1);
-  }
-  return count;
-}
 
 function colorEstado(estado) {
   if (estado === "aprobada") return "#0F6E56";
@@ -71,23 +58,26 @@ export default function InformeVacaciones() {
     const vSnap = await getDocs(query(collection(db, "vacaciones"), where("empleadoId", "==", empleado)));
     const todas = vSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-    // Filtrar por año seleccionado (fechaInicio empieza por el año)
+    // Solicitudes que afectan al año seleccionado (se solapan con él)
     const vacAno = todas
-      .filter(v => v.fechaInicio?.startsWith(ano))
+      .filter(v => v.fechaInicio && v.fechaInicio <= `${ano}-12-31` && (v.fechaFin || v.fechaInicio) >= `${ano}-01-01`)
       .sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
 
-    setDatos({ emp, empresa: emp2, ano, vacaciones: vacAno });
+    setDatos({ emp, empresa: emp2, ano, vacaciones: vacAno, todas });
     setCargando(false);
   };
 
   const imprimir = () => window.print();
 
   const hayInforme = !!datos;
-  const totalDias = datos?.vacaciones?.reduce((acc, v) => acc + (v.dias || 0), 0) || 0;
-  const totalLab  = datos?.vacaciones?.reduce((acc, v) => acc + diasLaborables(v.fechaInicio, v.fechaFin), 0) || 0;
-  const aprobadas = datos?.vacaciones?.filter(v => v.estado === "aprobada").reduce((acc, v) => acc + diasLaborables(v.fechaInicio, v.fechaFin), 0) || 0;
-  const DIAS_DERECHO = 22;
-  const restantes = Math.max(0, DIAS_DERECHO - totalLab);
+  // Las rechazadas no consumen días
+  const validas   = datos?.vacaciones?.filter(v => v.estado !== "rechazada") || [];
+  const totalDias = validas.reduce((acc, v) => acc + (v.dias || 0), 0);
+  const totalLab  = validas.reduce((acc, v) => acc + diasLaborables(v.fechaInicio, v.fechaFin), 0);
+  // Saldo del año con festivos nacionales excluidos y arrastre de enero (hasta el 31/01)
+  const res = datos ? resumenVacaciones(datos.todas, datos.emp.id, Number(datos.ano)) : null;
+  const aprobadas = res?.aprobados ?? 0;
+  const restantes = res?.restantes ?? 0;
 
   return (
     <div>
@@ -202,7 +192,7 @@ export default function InformeVacaciones() {
           }}>
             {[
               { label:"Total días naturales", value: totalDias, color:"#1B3A6B", bg:"#EBF2FB" },
-              { label:"Días laborables",      value: totalLab,  color:"#1B3A6B", bg:"#EBF2FB" },
+              { label:"Días laborables",      value: res?.reservados ?? 0,  color:"#1B3A6B", bg:"#EBF2FB" },
               { label:"Aprobados",            value: aprobadas, color:"#0F6E56", bg:"#E1F5EE" },
               { label:"Dias restantes", value: restantes, color: restantes <= 5 ? "#C0392B" : restantes <= 10 ? "#BA7517" : "#0F6E56", bg: restantes <= 5 ? "#FDECEA" : restantes <= 10 ? "#FFF3CD" : "#E1F5EE" },
             ].map(s => (
@@ -212,6 +202,13 @@ export default function InformeVacaciones() {
               </div>
             ))}
           </div>
+
+          {(res?.delAnterior > 0 || res?.delSiguiente > 0) && (
+            <div style={{ fontSize:12, color:"#6B7280", marginTop:-12, marginBottom:16, lineHeight:1.6 }}>
+              {res.delAnterior > 0 && <div>↩ {res.delAnterior} día(s) de enero de {datos.ano} se han descontado del saldo pendiente de {Number(datos.ano) - 1}.</div>}
+              {res.delSiguiente > 0 && <div>↪ Incluye {res.delSiguiente} día(s) de enero de {Number(datos.ano) + 1} descontados de este año.</div>}
+            </div>
+          )}
 
           {/* Tabla de vacaciones */}
           <table style={{ width:"100%", borderCollapse:"collapse", marginBottom:24, fontSize:13 }}>
@@ -272,6 +269,9 @@ export default function InformeVacaciones() {
             marginTop:16, background:"#FFF3CD", borderRadius:8,
             padding:"10px 14px", fontSize:11, color:"#633806", lineHeight:1.6
           }}>
+            <strong>Cómputo:</strong> se cuentan días laborables (lunes a viernes) sin los festivos nacionales,
+            autonómicos de Andalucía y locales de Marbella (los festivos que caen en domingo pasan al lunes). Los días sin disfrutar
+            de un año pueden tomarse hasta el 31 de enero del siguiente. Las solicitudes rechazadas no computan.<br/>
             <strong>Nota legal:</strong> Documento generado conforme al RDL 8/2019.
             Los registros se conservarán durante 4 años a disposición de los trabajadores,
             sus representantes y la Inspección de Trabajo (art. 34.9 ET).
